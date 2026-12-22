@@ -1,0 +1,100 @@
+name: Build fixed IPA
+
+# Builds the unrestricted (Debug) unsigned .ipa as a workflow artifact, for
+# sideloading a build with local fixes in it. Separate from release.yml on
+# purpose: a release is the restricted Release build and can be published,
+# and neither of those should be one wrong input away from this.
+#
+# Debug is the unrestricted configuration (NEECHAN_RESTRICTED_BUILD=NO and
+# NEECHAN_APP_STORE_BUILD=NO in project.yml), archived through the
+# `Neechan X (Internal)` scheme, which is the scheme whose archive action
+# is Debug. The Makefile names any non-Release archive
+# `.build/Neechan-appstore-<version>.ipa` — a naming trap, since this is
+# the opposite of the App Store build — so the artifact is renamed before
+# it is kept.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix-iphone-captcha
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-fixed-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Same image and toolchain as the release workflow: every package
+    # declares `.macOS(.v26)`, so `swift test` will not run on less.
+    runs-on: macos-26
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pick the version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(awk '/MARKETING_VERSION:/ { gsub(/["[:space:]]/, "", $2); print $2; exit }' project.yml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building $version"
+
+      - name: Pin the toolchain
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app
+
+      - name: Install XcodeGen
+        # Neechan.xcodeproj and Info.plist are generated, not committed.
+        run: brew install xcodegen
+
+      - name: Restore the SwiftPM cache
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm-neechan
+          key: spm2-${{ runner.os }}-${{ hashFiles('Packages/*/Package.swift', 'Packages/*/Package.resolved') }}
+          restore-keys: spm2-${{ runner.os }}-
+
+      - name: Generate the Xcode project
+        run: make gen
+
+      - name: Run the package tests
+        # The offline suites only, as in the release workflow.
+        run: make test-packages
+
+      - name: Build the unrestricted ipa
+        run: make ipa ARCHIVE_CONFIG=Debug SCHEME='Neechan X (Internal)' VERSION=${{ steps.version.outputs.version }}
+
+      - name: Verify it is unrestricted, and rename it
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          plist=.build/Neechan-Debug.xcarchive/Products/Applications/Neechan.app/Info.plist
+          restricted=$(plutil -extract NeechanIsRestrictedBuild raw -o - "$plist")
+          appstore=$(plutil -extract NeechanIsAppStoreBuild raw -o - "$plist")
+          echo "NeechanIsRestrictedBuild=$restricted NeechanIsAppStoreBuild=$appstore"
+          test "$restricted" = "NO" || { echo "NOT unrestricted: NeechanIsRestrictedBuild=$restricted"; exit 1; }
+          test "$appstore" = "NO" || { echo "posting is locked: NeechanIsAppStoreBuild=$appstore"; exit 1; }
+          mv ".build/Neechan-appstore-$VERSION.ipa" ".build/Neechan-$VERSION-fixed.ipa"
+          ls -lh ".build/Neechan-$VERSION-fixed.ipa"
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: Neechan-${{ steps.version.outputs.version }}-fixed
+          path: .build/Neechan-${{ steps.version.outputs.version }}-fixed.ipa
+          if-no-files-found: error
+
+      - name: Publish the ipa as a release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="iphone-captcha-fix-${{ github.run_number }}"
+          gh release create "$tag" ".build/Neechan-$VERSION-fixed.ipa" \
+            --title "Neechan $VERSION — iPhone captcha fix" \
+            --notes "Unsigned unrestricted IPA with the Cloudflare captcha check presented full-height on iPhone/iPad. Sideload with AltStore or Sideloadly."
