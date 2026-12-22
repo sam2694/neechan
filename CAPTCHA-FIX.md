@@ -10,3 +10,5 @@ errors with retry, and fixes 2ch emoji proof-of-work/countdown races.
 Pushing to this branch builds the unrestricted unsigned IPA via
 `.github/workflows/build-fixed-ipa.yml` and publishes it as a release
 asset for sideloading with AltStore or Sideloadly.
+
+Retriggered after a macOS runner capacity cancellation.
