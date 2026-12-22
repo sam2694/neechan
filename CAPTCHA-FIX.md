@@ -22,3 +22,5 @@ CI note: the untouched NeechanMedia HEVC in-band test fails to decode on hosted 
 Retrigger attempt 4 after capacity cancellation of run 51021391780.
 
 Retrigger attempt 5 after capacity cancellation of run 51029739396.
+
+Retrigger attempt 6 (final in this retry budget) after run 51037941921.
