@@ -1,0 +1,12 @@
+# iPhone captcha fix
+
+Branch `fix-iphone-captcha` presents the 4chan Cloudflare check in a
+full-height sheet instead of a clipped inline frame, so the Turnstile
+checkbox is visible and tappable on iPhone (and iPad). It also forgets
+stale 4chan tickets after repeated demands, does not burn a solved
+captcha when a post never reached the site, surfaces hCaptcha sheet
+errors with retry, and fixes 2ch emoji proof-of-work/countdown races.
+
+Pushing to this branch builds the unrestricted unsigned IPA via
+`.github/workflows/build-fixed-ipa.yml` and publishes it as a release
+asset for sideloading with AltStore or Sideloadly.
