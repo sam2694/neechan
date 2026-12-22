@@ -130,10 +130,18 @@ test: test-packages test-app
 
 ## Fast loop: pure Swift packages, no simulator, no Xcode project needed.
 test-packages:
-	@set -e; for pkg in $(PACKAGES); do \
+	@for pkg in $(PACKAGES); do \
 		if ls Packages/$$pkg/Tests/*/*.swift >/dev/null 2>&1; then \
 			echo "==> $$pkg"; \
-			swift test --package-path Packages/$$pkg --cache-path $(SPM_CACHE); \
+			log=$$(mktemp); \
+			if swift test --package-path Packages/$$pkg --cache-path $(SPM_CACHE) >$$log 2>&1; then \
+				cat $$log; \
+			else \
+				cat $$log; \
+				grep -E 'error:|recorded an issue|Expectation failed|✘|failed after|Test run with' $$log | tail -n 9 | sed 's/%/%25/g; s/^/::error::/' ; \
+				echo "::error::test-packages failed in $$pkg"; \
+				exit 1; \
+			fi; \
 		else \
 			echo "==> $$pkg (no tests yet)"; \
 		fi; \
