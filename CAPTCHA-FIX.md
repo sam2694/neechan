@@ -14,3 +14,5 @@ asset for sideloading with AltStore or Sideloadly.
 Retriggered after a macOS runner capacity cancellation.
 
 Retrigger attempt 1 of retry task: 2026-12-22 14:00 IST (user chose keep retrying).
+
+Retrigger attempt 2: 2026-12-22 ~14:17 IST after NeechanMedia HEVC test failure on run 51011262047.
