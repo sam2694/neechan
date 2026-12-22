@@ -10,8 +10,8 @@ import os
 /// It behaves the way the site's own widget does, because the site holds the
 /// reader to that: a captcha is asked for when the reader presses Get Captcha
 /// and at no other time, every reply carries a cooldown before the next one may
-/// be asked for, and an answer is spent by any attempt to post. Every one of
-/// those numbers is the server's — this keeps deadlines, and decides nothing
+/// be asked for, and an answer is spent by a post the site actually saw.
+/// Every one of those numbers is the server's — this keeps deadlines, and decides nothing
 /// about how long anything takes.
 ///
 /// The puzzle itself is answered by the reader. The slider starts on the
@@ -182,10 +182,11 @@ public final class FourchanCaptchaModel {
         expiresAt = nil
         memory.pending = nil
 
+        let presentedTicket = services.settings.fourchanCaptchaTicket
         let request = FourchanCaptchaRequest(
             board: board,
             thread: thread,
-            ticket: services.settings.fourchanCaptchaTicket,
+            ticket: presentedTicket,
             ticketResponse: ticketResponse
         )
         let service = self.service
@@ -200,26 +201,32 @@ public final class FourchanCaptchaModel {
             } catch {
                 result = .failure(error)
             }
-            self?.finish(result, for: mine)
+            self?.finish(result, for: mine, presentedTicket: presentedTicket)
         }
         loadTask = task
         await task.value
     }
 
     private func checkShown(for request: Int) {
-        guard request == generation, phase == .loading else { return }
+        // `.checking` as well as `.loading`: a second check in the same
+        // request is reported again, and the frame has to stay up for it.
+        guard request == generation, phase == .loading || phase == .checking else { return }
         Self.log.notice("the frame is showing a browser check")
         phase = .checking
     }
 
-    private func finish(_ result: Result<FourchanCaptcha, FourchanBrowserError>, for request: Int) {
+    private func finish(
+        _ result: Result<FourchanCaptcha, FourchanBrowserError>,
+        for request: Int,
+        presentedTicket: String?
+    ) {
         // A request that was replaced or abandoned says nothing about now.
         guard request == generation else { return }
         loadTask = nil
         now = clock()
         switch result {
         case .success(let captcha):
-            apply(captcha)
+            apply(captcha, presentedTicket: presentedTicket)
         case .failure(.cancelled):
             if phase == .loading || phase == .checking { phase = .idle }
         case .failure(let error):
@@ -228,12 +235,13 @@ public final class FourchanCaptchaModel {
     }
 
     /// In the order the site's own script applies a reply.
-    private func apply(_ captcha: FourchanCaptcha) {
+    private func apply(_ captcha: FourchanCaptcha, presentedTicket: String?) {
         switch captcha.ticket {
         case .keep(let ticket): services.settings.fourchanCaptchaTicket = ticket
         case .discard: services.settings.fourchanCaptchaTicket = nil
         case nil: break
         }
+        forgetStaleTicket(captcha, presentedTicket: presentedTicket)
 
         memory.reloadAvailableAt = captcha.cooldown.flatMap { $0 > 0 ? now.addingTimeInterval(TimeInterval($0)) : nil }
         memory.ticketWait = nil
@@ -272,6 +280,35 @@ public final class FourchanCaptchaModel {
         case .unreadable:
             phase = .failed(String(localized: "The captcha could not be read.", bundle: .neechanUI.forAppLanguage(), locale: AppLocale.current))
         }
+    }
+
+    /// Forgets a ticket the site keeps not honouring.
+    ///
+    /// The stored ticket is only ever replaced or withdrawn by a reply
+    /// that carries one, so a ticket that has gone stale — and is not
+    /// withdrawn — would be presented for ever, and every request would
+    /// meet the further check or the longer wait it was meant to spare
+    /// the reader. Two demands in a row, with the ticket presented and
+    /// not replaced, is the point at which it is plainly not helping:
+    /// forget it, and the next request goes without one, which is the
+    /// ordinary first-time path. One demand proves nothing — the site
+    /// asks sometimes anyway — and any other reply, or a fresh ticket,
+    /// starts the count again, so a ticket that works is never touched.
+    private func forgetStaleTicket(_ captcha: FourchanCaptcha, presentedTicket: String?) {
+        let demanded: Bool
+        switch captcha.outcome {
+        case .ticketCaptcha, .waiting: demanded = true
+        default: demanded = false
+        }
+        guard demanded, presentedTicket != nil, captcha.ticket == nil else {
+            memory.ticketDemands = 0
+            return
+        }
+        memory.ticketDemands += 1
+        guard memory.ticketDemands >= 2 else { return }
+        Self.log.notice("the stored ticket is not being honoured; forgetting it")
+        services.settings.fourchanCaptchaTicket = nil
+        memory.ticketDemands = 0
     }
 
     private func start(challenge: String, progress: FourchanCaptchaProgress, ttl: Int?) {
@@ -336,9 +373,11 @@ public final class FourchanCaptchaModel {
         }
     }
 
-    /// After any attempt to post: the site takes the challenge whatever it
-    /// made of the post, so this one is gone. The cooldown is the site's and
-    /// stays.
+    /// After a post the site actually saw: it takes the challenge whatever
+    /// it made of the post, so this one is gone. A post that never reached
+    /// it — turned away by a browser check, or not sent at all — does not
+    /// call this, because its challenge was never presented. The cooldown
+    /// is the site's and stays either way.
     public func consume() {
         guard phase != .loading, phase != .checking else { return }
         challenge = nil

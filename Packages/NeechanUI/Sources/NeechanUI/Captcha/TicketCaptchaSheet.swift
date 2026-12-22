@@ -18,13 +18,46 @@ struct TicketCaptchaSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    /// Why the widget gave up, when it did. Without this the sheet just sat
+    /// blank: the error was logged and nothing on screen changed.
+    @State private var failure: String?
+    /// Which attempt is showing. Bumping it rebuilds the web view, which is
+    /// the only way to ask the widget to render again.
+    @State private var attempt = 0
+
     var body: some View {
         NavigationStack {
-            TicketCaptchaWebView(siteKey: siteKey, board: board, onToken: onToken)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle(Text("Check", bundle: .module))
-                .inlineNavigationTitle()
-                .toolbar {
+            Group {
+                if let failure {
+                    ContentUnavailableView {
+                        Label {
+                            Text("Check", bundle: .module)
+                        } icon: {
+                            Image(systemName: "wifi.exclamationmark")
+                        }
+                    } description: {
+                        Text(failure)
+                    } actions: {
+                        Button {
+                            self.failure = nil
+                            attempt += 1
+                        } label: {
+                            Text("Try again", bundle: .module)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .accessibilityIdentifier("ticket-captcha-retry")
+                    }
+                } else {
+                    TicketCaptchaWebView(siteKey: siteKey, board: board, onToken: onToken) {
+                        failure = $0
+                    }
+                    .id(attempt)
+                }
+            }
+            .ignoresSafeArea(edges: .bottom)
+            .navigationTitle(Text("Check", bundle: .module))
+            .inlineNavigationTitle()
+            .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button {
                             dismiss()
@@ -45,11 +78,13 @@ private struct TicketCaptchaWebView: UIViewRepresentable {
     let siteKey: String
     let board: String
     let onToken: (String) -> Void
+    /// The widget, or the page carrying it, could not be shown.
+    let onFailure: (String) -> Void
 
     static let log = Logger(subsystem: Signposts.subsystem, category: "fourchan-browser")
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onToken: onToken)
+        Coordinator(onToken: onToken, onFailure: onFailure)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -106,10 +141,12 @@ private struct TicketCaptchaWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private let onToken: (String) -> Void
+        private let onFailure: (String) -> Void
         var page: URL?
 
-        init(onToken: @escaping (String) -> Void) {
+        init(onToken: @escaping (String) -> Void, onFailure: @escaping (String) -> Void) {
             self.onToken = onToken
+            self.onFailure = onFailure
         }
 
         func userContentController(
@@ -122,7 +159,39 @@ private struct TicketCaptchaWebView: UIViewRepresentable {
                 onToken(token)
             } else if let error = body["error"] as? String {
                 TicketCaptchaWebView.log.error("the further check failed: \(error, privacy: .public)")
+                fail()
+            } else if body["expired"] != nil {
+                // The widget is spent and will not answer again on its own;
+                // say so rather than leave a dead checkbox on screen.
+                TicketCaptchaWebView.log.notice("the further check expired")
+                fail()
             }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didFail navigation: WKNavigation!,
+            withError error: any Error
+        ) {
+            TicketCaptchaWebView.log.error("the further check did not load: \(error.localizedDescription, privacy: .public)")
+            fail()
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: any Error
+        ) {
+            TicketCaptchaWebView.log.error("the further check did not load: \(error.localizedDescription, privacy: .public)")
+            fail()
+        }
+
+        /// The same words the captcha itself fails with, and a way back:
+        /// the sheet offers Try again and Close beside this.
+        private func fail() {
+            onFailure(
+                String(localized: "The captcha did not arrive. Try again.", bundle: .neechanUI.forAppLanguage(), locale: AppLocale.current)
+            )
         }
 
         /// Keeps the sheet on its page; the widget's own frames come from

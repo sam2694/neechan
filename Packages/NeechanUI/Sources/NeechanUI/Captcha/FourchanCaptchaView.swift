@@ -15,6 +15,10 @@ struct FourchanCaptchaView: View {
     let browser: (any FourchanBrowser)?
 
     @State private var isShowingTicketCaptcha = false
+    /// The browser check, in a sheet of its own. Inline it was a clipped
+    /// strip at the bottom of a form the keyboard was covering: the widget
+    /// was there, but the part of it the reader has to tap was not.
+    @State private var isShowingCheck = false
     /// A 4chan page a message linked to, open in the engine's own store.
     @State private var openedPage: OpenedPage?
 
@@ -46,10 +50,24 @@ struct FourchanCaptchaView: View {
             }
         }
         .onChange(of: model.phase) { _, phase in
-            if case .ticketCaptcha = phase { isShowingTicketCaptcha = true }
+            switch phase {
+            case .ticketCaptcha:
+                isShowingCheck = false
+                isShowingTicketCaptcha = true
+            case .checking:
+                isShowingCheck = true
+            default:
+                // The check is over, one way or the other, and whatever it
+                // was holding up is in the form now.
+                isShowingCheck = false
+            }
         }
         .sheet(isPresented: $isShowingTicketCaptcha) {
             ticketCaptchaSheet
+        }
+        .sheet(isPresented: $isShowingCheck) {
+            checkSheet
+                .presentationDetents([.large])
         }
         // The site's messages link to its own pages — where the reader
         // verifies their email to wait less — and those have to open where
@@ -228,21 +246,65 @@ struct FourchanCaptchaView: View {
         }
     }
 
-    /// The frame itself, for as long as it is showing a browser check.
-    @ViewBuilder
+    /// While a browser check is showing, the card says so and offers the
+    /// sheet back if the reader closed it. The check itself lives in the
+    /// sheet: it needs several hundred points and the whole width, and
+    /// inline in the form it got neither — a thin clipped strip under the
+    /// keyboard, with its checkbox off the bottom of the card.
     private var checkFrame: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Cloudflare wants to check this browser first. Answer it here.", bundle: .module)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            #if canImport(WebKit) && os(iOS)
-            if let session = browser as? FourchanBrowserSession {
-                FourchanFrameView(session: session)
-                    .frame(height: 110)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(.rect(cornerRadius: 10))
+            Button {
+                isShowingCheck = true
+            } label: {
+                Text("Answer the check", bundle: .module)
             }
-            #endif
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("fourchan-captcha-check")
+        }
+    }
+
+    /// The frame itself, full height, for as long as it is showing a
+    /// browser check. Passing it needs nothing further from the reader:
+    /// the frame then loads the captcha it was asked for and hands it back,
+    /// the sheet closes, and the puzzle is in the form.
+    @ViewBuilder
+    private var checkSheet: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Cloudflare wants to check this browser first. Answer it here.", bundle: .module)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                #if canImport(WebKit) && os(iOS)
+                if let session = browser as? FourchanBrowserSession {
+                    FourchanFrameView(session: session)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                #endif
+            }
+            .padding(.top, 8)
+            .navigationTitle(Text("Check", bundle: .module))
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        // Closes the sheet only. The request is still
+                        // waiting, and the card offers the sheet back;
+                        // Get Captcha is the way to give up on it.
+                        isShowingCheck = false
+                    } label: {
+                        Label {
+                            Text("Close", bundle: .module)
+                        } icon: {
+                            Image(systemName: "xmark")
+                        }
+                    }
+                }
+            }
         }
     }
 

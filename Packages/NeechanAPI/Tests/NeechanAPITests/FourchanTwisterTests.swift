@@ -89,6 +89,32 @@ struct FourchanTwisterTests {
         #expect(read.outcome == .extended)
     }
 
+    /// `extTask: false` is the site saying there is no such task. Reading
+    /// its mere presence as the variant refused the ordinary puzzle beside
+    /// it, so every plain way of saying no is pinned here.
+    @Test("an extended task that says no is not the extended variant")
+    func extendedTaskSayingNo() throws {
+        for value in ["false", "0", #""false""#, #""""#, "null"] {
+            let read = try captcha(#"{"challenge":"c","ttl":120,"extTask":\#(value)}"#)
+            #expect(read.hasExtendedTask == false, "extTask: \(value)")
+            #expect(read.outcome == .notRequired(challenge: "c"), "extTask: \(value)")
+        }
+        #expect(try captcha(#"{"challenge":"c","extTask":true}"#).hasExtendedTask)
+    }
+
+    /// The word for no is still no when it arrives as a string: read as a
+    /// non-empty string, `mpcd: "false"` sent the reader to a further
+    /// check the site had just waived.
+    @Test("a further check declined in words is declined")
+    func ticketCaptchaDeclinedInWords() throws {
+        for value in [#""false""#, #""0""#, #""""#] {
+            let read = try captcha(#"{"mpcd":\#(value),"sitekey":"key","challenge":"c"}"#)
+            #expect(read.needsTicketCaptcha == false, "mpcd: \(value)")
+            #expect(read.outcome == .notRequired(challenge: "c"), "mpcd: \(value)")
+        }
+        #expect(try captcha(#"{"mpcd":"1","sitekey":"key"}"#).needsTicketCaptcha)
+    }
+
     @Test("nothing usable is said to be unreadable")
     func unreadable() throws {
         #expect(try captcha("{}").outcome == .unreadable)

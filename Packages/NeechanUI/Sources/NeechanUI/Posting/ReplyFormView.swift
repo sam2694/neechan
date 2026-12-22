@@ -122,6 +122,13 @@ public struct ReplyFormView: View {
                 dismiss()
             }
         }
+        // A browser check is answered in a sheet over this form, and the
+        // keyboard was covering the bottom of it. Put it away as the check
+        // arrives, so nothing is in front of the part the reader must tap,
+        // and so the puzzle is in view when the sheet closes.
+        .onChange(of: model.fourchanCaptcha?.phase) { _, phase in
+            if phase == .checking { isCommentFocused = false }
+        }
     }
 
     @ViewBuilder

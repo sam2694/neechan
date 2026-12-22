@@ -121,7 +121,7 @@ public struct FourchanCaptcha: Sendable, Decodable, Hashable {
         error = Self.string(container, .error)
         siteKey = Self.string(container, .sitekey)
         needsTicketCaptcha = Self.flag(container, .mpcd)
-        hasExtendedTask = (try? container.decodeNil(forKey: .extTask)) == false
+        hasExtendedTask = Self.hasExtendedTask(container)
 
         if (try? container.decode(Bool.self, forKey: .ticket)) == false {
             ticket = .discard
@@ -217,14 +217,44 @@ public struct FourchanCaptcha: Sendable, Decodable, Hashable {
     }
 
     /// The site's script only asks whether the field is truthy.
+    ///
+    /// With one correction: a field that arrives as the *word* for no —
+    /// `"false"`, `"0"` — is read as no. Taken as a non-empty string it
+    /// read as yes, which sent the reader off to answer a further check
+    /// the site had just said they did not need.
     private static func flag<Key: CodingKey>(
         _ container: KeyedDecodingContainer<Key>,
         _ key: Key
     ) -> Bool {
         if let value = try? container.decodeIfPresent(Bool.self, forKey: key) { return value }
         if let value = int(container, key) { return value != 0 }
-        if let text = try? container.decodeIfPresent(String.self, forKey: key) { return !text.isEmpty }
+        if let text = try? container.decodeIfPresent(String.self, forKey: key) {
+            return !text.isEmpty && text.lowercased() != "false"
+        }
         return false
+    }
+
+    /// Whether the extended variant is actually there.
+    ///
+    /// Presence alone is not it: `extTask: false` is the site saying there
+    /// is no such task, and reading that as the variant refused a puzzle
+    /// that was sitting right beside it. A task is an object; anything
+    /// that plainly says no — `false`, `0`, `"false"`, `""`, `null`, or
+    /// nothing at all — is not one.
+    private static func hasExtendedTask(
+        _ container: KeyedDecodingContainer<CodingKeys>
+    ) -> Bool {
+        guard container.contains(.extTask) else { return false }
+        if (try? container.decodeNil(forKey: .extTask)) == true { return false }
+        if let value = try? container.decodeIfPresent(Bool.self, forKey: .extTask) {
+            return value
+        }
+        if let value = int(container, .extTask) { return value != 0 }
+        if let text = try? container.decodeIfPresent(String.self, forKey: .extTask) {
+            return !text.isEmpty && text.lowercased() != "false"
+        }
+        // An object or an array: the task itself, in whatever shape.
+        return true
     }
 
     /// The strings in an array, skipping anything that is not one.

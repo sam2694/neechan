@@ -5,10 +5,20 @@ public struct PostingError: Error, Sendable {
     public let code: DvachErrorCode
     /// The site's own wording, which usually carries the specifics.
     public let message: String
+    /// Whether the captcha that went with the post is spent.
+    ///
+    /// True for a refusal the site itself sent: it saw the challenge and
+    /// judged it, one way or the other, and it will not take it again.
+    /// False when the post never reached the site at all — a browser check
+    /// turned it away, or it could not be sent — because then the challenge
+    /// was never presented, and throwing it away costs the reader the
+    /// puzzle they just answered and another of the site's cooldowns.
+    public let spentCaptcha: Bool
 
-    public init(code: DvachErrorCode, message: String) {
+    public init(code: DvachErrorCode, message: String, spentCaptcha: Bool = true) {
         self.code = code
         self.message = message
+        self.spentCaptcha = spentCaptcha
     }
 
     public init(_ apiError: DvachAPIError) {

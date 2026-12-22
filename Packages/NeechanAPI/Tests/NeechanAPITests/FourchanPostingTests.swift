@@ -158,6 +158,8 @@ struct FourchanPostingTests {
         } catch let error as PostingError {
             #expect(error.code == .invalidCaptcha)
             #expect(error.message == "Error: You seem to have mistyped the CAPTCHA. Retry")
+            // The site judged the captcha, so it is spent.
+            #expect(error.spentCaptcha)
         }
     }
 
@@ -173,6 +175,8 @@ struct FourchanPostingTests {
         } catch let error as PostingError {
             #expect(error.message.contains("may have gone through"))
             #expect(error.isRetryable == false)
+            // It may have reached the site, so its captcha is spent too.
+            #expect(error.spentCaptcha)
         }
     }
 
@@ -185,8 +189,12 @@ struct FourchanPostingTests {
             site: { .init(site: .fourchan) },
             browser: FourchanBrowserSlot()
         )
-        await #expect(throws: PostingError.self) {
+        do {
             _ = try await service.send(request())
+            Issue.record("expected a failure")
+        } catch let error as PostingError {
+            // Nothing was sent, so the answered captcha is still good.
+            #expect(error.spentCaptcha == false)
         }
         #expect(await transport.recordedRequests().isEmpty)
     }
@@ -271,6 +279,9 @@ struct FourchanPostingTests {
             Issue.record("expected the browser check to be reported")
         } catch let error as PostingError {
             #expect(error.message.lowercased().contains("browser"))
+            // Turned away before the site saw it: the challenge was never
+            // presented, so the reader keeps the answer they gave.
+            #expect(error.spentCaptcha == false)
         }
     }
 

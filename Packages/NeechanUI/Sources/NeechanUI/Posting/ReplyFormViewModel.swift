@@ -82,6 +82,11 @@ public final class ReplyFormViewModel {
     private var usesPasscode = false
     private var autosaveTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
+    /// Which captcha is current. A proof of work solved for one that has
+    /// since been replaced must not land on its replacement: the answer
+    /// belongs to the challenge it was solved against, and a stale one
+    /// sent with a fresh token is a post the site refuses.
+    private var captchaGeneration = 0
 
     /// 4chan's captcha, on a site that sets it; nil on one that does not.
     ///
@@ -135,6 +140,7 @@ public final class ReplyFormViewModel {
 
     public func loadCaptcha() async {
         Self.log.notice("loading captcha for /\(self.board, privacy: .public)/")
+        captchaGeneration += 1
         countdownTask?.cancel()
         captcha = .loading
         solvedToken = nil
@@ -192,11 +198,16 @@ public final class ReplyFormViewModel {
             )
             startCountdown()
             // The proof of work is solved while the reader picks emoji, so
-            // sending does not then wait on it.
+            // sending does not then wait on it. It is kept only if this is
+            // still the captcha it was solved for when it lands.
             if let session = self.session {
+                let generation = captchaGeneration
                 Task { [weak self] in
                     let answer = await session.solveProofOfWork()
-                    await MainActor.run { self?.proofOfWork = answer }
+                    await MainActor.run {
+                        guard let self, self.captchaGeneration == generation else { return }
+                        self.proofOfWork = answer
+                    }
                 }
             }
 
@@ -204,8 +215,17 @@ public final class ReplyFormViewModel {
             solvedToken = token
             chosenCaptchaKeys = []
             captcha = .solved(token: token)
+            // Solved is solved: the countdown that reloads an unanswered
+            // captcha at 300 seconds must not replace this one under the
+            // reader while they finish writing the post.
+            countdownTask?.cancel()
+            captchaSecondsRemaining = nil
             if proofOfWork == nil {
-                proofOfWork = await session?.solveProofOfWork()
+                let generation = captchaGeneration
+                let answer = await session?.solveProofOfWork()
+                if captchaGeneration == generation {
+                    proofOfWork = answer
+                }
             }
 
         case .notRequired(let reason):
@@ -463,17 +483,25 @@ public final class ReplyFormViewModel {
         } catch let error as PostingError {
             sendState = .failed(message: error.message, needsNewCaptcha: error.requiresNewCaptcha)
             if let fourchanCaptcha {
-                // Spent whatever the site made of the post, as its own form
-                // treats it. The next one is the reader's to ask for.
-                fourchanCaptcha.consume()
+                // Spent only if the site actually saw it. A post a browser
+                // check turned away, or one that could not be sent, never
+                // presented its challenge, so the answer the reader already
+                // gave is still good — and asking for another would cost
+                // them the site's cooldown for nothing. A refusal the site
+                // sent, the captcha's own included, spends it as before.
+                if error.spentCaptcha { fourchanCaptcha.consume() }
             } else if error.requiresNewCaptcha {
                 await loadCaptcha()
             }
         } catch {
-            sendState = .failed(message: String(describing: error), needsNewCaptcha: true)
-            if let fourchanCaptcha {
-                fourchanCaptcha.consume()
-            } else {
+            // Nothing here reached the site either: the only throws that are
+            // not a `PostingError` happen while the files are being prepared,
+            // before anything is sent.
+            sendState = .failed(
+                message: String(describing: error),
+                needsNewCaptcha: fourchanCaptcha == nil
+            )
+            if fourchanCaptcha == nil {
                 await loadCaptcha()
             }
         }

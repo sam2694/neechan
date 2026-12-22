@@ -100,6 +100,48 @@ struct FourchanCaptchaModelTests {
         #expect(harness.services.settings.fourchanCaptchaTicket == nil)
     }
 
+    /// A ticket is only ever replaced or withdrawn by a reply carrying
+    /// one, so one that has gone stale without being withdrawn would be
+    /// presented for ever. The second demand in a row, with it presented
+    /// and not replaced, is where it is forgotten; the first proves
+    /// nothing, because the site asks sometimes anyway.
+    @Test("a ticket the site keeps not honouring is forgotten")
+    func staleTicketIsForgotten() async throws {
+        let harness = try makeHarness()
+        harness.services.settings.fourchanCaptchaTicket = "stale"
+        let demand = #"{"mpcd":1,"sitekey":"key"}"#
+        await harness.browser.queueFrame(json: demand)
+        await harness.browser.queueFrame(json: demand)
+
+        await harness.model.requestCaptcha()
+        #expect(harness.model.phase == .ticketCaptcha(siteKey: "key"))
+        #expect(harness.services.settings.fourchanCaptchaTicket == "stale")
+
+        await harness.model.requestCaptcha()
+        #expect(harness.model.phase == .ticketCaptcha(siteKey: "key"))
+        #expect(harness.services.settings.fourchanCaptchaTicket == nil)
+    }
+
+    /// The longer wait counts as a demand too, and a puzzle in between
+    /// starts the count again: a ticket that works is never touched.
+    @Test("a working ticket survives a single longer wait")
+    func workingTicketIsKept() async throws {
+        let harness = try makeHarness()
+        harness.services.settings.fourchanCaptchaTicket = "good"
+        await harness.browser.queueFrame(json: #"{"pcd":60}"#)
+        await harness.browser.queueFrame(json: puzzle())
+
+        await harness.model.requestCaptcha()
+        #expect(harness.services.settings.fourchanCaptchaTicket == "good")
+
+        harness.clock.advance(60)
+        harness.model.tick()
+        await harness.model.requestCaptcha()
+
+        #expect(progress(harness.model) != nil)
+        #expect(harness.services.settings.fourchanCaptchaTicket == "good")
+    }
+
     // MARK: Waiting
 
     /// The cooldown has been 30, 60 and 300 seconds, and the button has to

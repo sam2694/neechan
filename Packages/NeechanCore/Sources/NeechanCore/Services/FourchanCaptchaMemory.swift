@@ -50,6 +50,11 @@ public final class FourchanCaptchaMemory {
     public var reloadAvailableAt: Date?
     public var ticketWait: TicketWait?
     public var pending: Pending?
+    /// How many times in a row the site has demanded a further check, or
+    /// imposed the longer wait, while a stored ticket was being presented
+    /// and without replacing it. A ticket that keeps not helping is
+    /// presumed stale and forgotten, rather than presented forever.
+    public var ticketDemands = 0
 
     public init() {}
 }

@@ -43,15 +43,18 @@ final class FourchanBrowserSession: NSObject, FourchanBrowser {
     /// The frame being waited on, and who to tell if it shows a check.
     private var frameRequest = 0
     private var onCheck: (@Sendable () -> Void)?
-    private var hasReportedCheck = false
 
     private func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         // The shared store: a check passed here is passed for the report page
         // and the app's own browser check too, and the other way round.
         configuration.websiteDataStore = .default()
+        // A full-height starting frame, not a strip: a check can arrive
+        // before the view is shown anywhere, and it should be laid out for
+        // the height it will be answered at. The container it is shown in
+        // resizes it to fit, on iPhone and iPad alike.
         let webView = WKWebView(
-            frame: CGRect(x: 0, y: 0, width: 360, height: 120),
+            frame: CGRect(x: 0, y: 0, width: 390, height: 700),
             configuration: configuration
         )
         // The same agent the rest of the app sends, or a cookie this earns is
@@ -59,7 +62,10 @@ final class FourchanBrowserSession: NSObject, FourchanBrowser {
         webView.customUserAgent = UserAgent.current
         webView.isOpaque = false
         webView.backgroundColor = .clear
-        webView.scrollView.isScrollEnabled = false
+        // Scrollable, so a check taller than the frame it is shown in can
+        // still be reached. While nobody is looking at it there is nothing
+        // to scroll, and the frame fills the page either way.
+        webView.scrollView.isScrollEnabled = true
         webView.navigationDelegate = self
         return webView
     }
@@ -76,7 +82,6 @@ final class FourchanBrowserSession: NSObject, FourchanBrowser {
         frameRequest += 1
         let request = frameRequest
         self.onCheck = onCheck
-        hasReportedCheck = false
         defer {
             if frameRequest == request { self.onCheck = nil }
         }
@@ -188,10 +193,15 @@ final class FourchanBrowserSession: NSObject, FourchanBrowser {
         finishPageLoad(ready)
     }
 
-    /// Reports the check once per frame, and gives the reader time to answer.
+    /// Reports the check, and gives the reader time to answer.
+    ///
+    /// Every time, not once per frame: passing one check can be answered
+    /// with another, and the second one needs the frame shown again and the
+    /// clock restarted just as much as the first did. Reporting only the
+    /// first left it running against the first check's deadline, out of
+    /// sight.
     private func checkSeen() {
-        guard !hasReportedCheck, let onCheck else { return }
-        hasReportedCheck = true
+        guard let onCheck else { return }
         Self.log.notice("the captcha frame is showing a browser check")
         onCheck()
         webView.evaluateJavaScript("window.neechan && window.neechan.extend(\(Self.checkTimeout)); 0")
@@ -371,7 +381,15 @@ struct FourchanFrameView: UIViewRepresentable {
         return container
     }
 
-    func updateUIView(_ container: UIView, context: Context) {}
+    func updateUIView(_ container: UIView, context: Context) {
+        // The container is sized by SwiftUI after it is made, and the web
+        // view has to follow it exactly: a check laid out for a shorter
+        // frame than the one it is shown in is a check with its checkbox
+        // clipped off the bottom.
+        for subview in container.subviews where subview.frame != container.bounds {
+            subview.frame = container.bounds
+        }
+    }
 
     static func dismantleUIView(_ container: UIView, coordinator: ()) {
         for subview in container.subviews { subview.removeFromSuperview() }

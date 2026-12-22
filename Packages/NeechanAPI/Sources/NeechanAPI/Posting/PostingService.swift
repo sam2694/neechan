@@ -56,7 +56,10 @@ public actor PostingService {
                     localized: "The site wants to check your browser before accepting a post.",
                     bundle: .module.forAppLanguage(),
                     locale: AppLocale.current
-                )
+                ),
+                // Turned away before the site saw it: the captcha that
+                // went with it was never presented, let alone judged.
+                spentCaptcha: false
             )
         }
 
@@ -74,7 +77,8 @@ public actor PostingService {
                     localized: "Posting to this site needs the app's browser engine, which is not available here.",
                     bundle: .module.forAppLanguage(),
                     locale: AppLocale.current
-                )
+                ),
+                spentCaptcha: false
             )
         }
         do {
@@ -101,7 +105,8 @@ public actor PostingService {
                 localized: "The post could not be sent.",
                 bundle: .module.forAppLanguage(),
                 locale: AppLocale.current
-            )
+            ),
+            spentCaptcha: false
         )
     }
 }
