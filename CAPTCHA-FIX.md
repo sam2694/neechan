@@ -12,3 +12,5 @@ Pushing to this branch builds the unrestricted unsigned IPA via
 asset for sideloading with AltStore or Sideloadly.
 
 Retriggered after a macOS runner capacity cancellation.
+
+Retrigger attempt 1 of retry task: 2026-12-22 14:00 IST (user chose keep retrying).
