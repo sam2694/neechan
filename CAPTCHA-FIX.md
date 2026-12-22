@@ -20,3 +20,5 @@ Retrigger attempt 2: 2026-12-22 ~14:17 IST after NeechanMedia HEVC test failure 
 CI note: the untouched NeechanMedia HEVC in-band test fails to decode on hosted macOS runners (run 51011262047), so Makefile test-packages skips only hev1Decodes when CI is set. Local test runs are unchanged.
 
 Retrigger attempt 4 after capacity cancellation of run 51021391780.
+
+Retrigger attempt 5 after capacity cancellation of run 51029739396.
